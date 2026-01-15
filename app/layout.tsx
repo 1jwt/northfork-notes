@@ -1,3 +1,5 @@
+import { ClerkProvider } from '@clerk/nextjs'
+
 import type React from "react"
 import type { Metadata } from "next"
 import { Geist, Crimson_Text } from "next/font/google"
@@ -12,9 +14,18 @@ const crimsonText = Crimson_Text({
 })
 
 export const metadata: Metadata = {
-  title: "Notes - Lightweight Note-Taking App",
-  description: "A simple, elegant note-taking app inspired by Notion and Evernote",
+  title: "Northfork Notes",
+  description: "Private Notes App",
   generator: "v0.app",
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+    googleBot: {
+      index: false,
+      follow: false,
+    },
+  },
   icons: {
     icon: [
       {
@@ -40,11 +51,14 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
+    <ClerkProvider>
     <html lang="en">
       <body className={`${geist.className} ${crimsonText.variable} font-sans antialiased`}>
         {children}
         <Analytics />
       </body>
     </html>
+    </ClerkProvider>
   )
 }
+
