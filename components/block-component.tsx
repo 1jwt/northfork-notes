@@ -39,7 +39,7 @@ interface BlockComponentProps {
   index: number
   onUpdate: (updates: Partial<Block>) => void
   onDelete: () => void
-  onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void
+  onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>, currentContent: string) => void
   onDragStart: () => void
   onDragOver: (e: React.DragEvent) => void
 }
@@ -102,7 +102,7 @@ export function BlockComponent({
     }
     
     // 2. Run the original onKeyDown from page.tsx to create the new line
-    onKeyDown(e);
+    onKeyDown(e, localContent);
   };
 
   const handleBlur = () => {
@@ -159,7 +159,7 @@ export function BlockComponent({
               value={localContent}
               onChange={handleInput}
               onKeyDown={handleKeyDownInternal}
-              onBlur={handleBlur}
+              onBlur={() => onUpdate({ content: localContent })}
               placeholder="To-do"
               className={`flex-1 bg-transparent border-none outline-none resize-none placeholder:text-muted-foreground p-1 ${
                 block.checked ? "line-through text-muted-foreground" : ""

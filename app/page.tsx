@@ -100,19 +100,29 @@ export default function NotesApp() {
     }
   }
 
-  const handleKeyDown = async (e: React.KeyboardEvent, blockId: string) => {
-    const block = blocks.find((b) => b.id === blockId)
-    if (!block) return
+  const handleKeyDown = async (e: React.KeyboardEvent, blockId: string, currentContent: string) => {
+  const block = blocks.find((b) => b.id === blockId)
+  if (!block) return
 
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault()
-      const newType = (["bullet", "numbered", "todo"].includes(block.type) ? block.type : "paragraph") as Block["type"]
-      await addBlock(blockId, newType)
-    } else if (e.key === "Backspace" && block.content === "") {
-      e.preventDefault()
-      await handleDeleteBlock(blockId)
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault()
+    
+    // We add "as Block['type']" at the end of this line
+    const newType = (["bullet", "numbered", "todo"].includes(block.type) 
+      ? block.type 
+      : "paragraph") as Block["type"]
+
+    await addBlock(blockId, newType)
+  } 
+  else if (e.key === "Backspace") {
+    const target = e.target as HTMLTextAreaElement;
+    
+    if (currentContent === "" && target.selectionStart === 0) {
+      e.preventDefault();
+      await handleDeleteBlock(blockId);
     }
   }
+}
 
   const handleDragStart = (blockId: string) => {
     setDraggedBlockId(blockId)
@@ -260,15 +270,16 @@ return (
               <div className="space-y-1">
                 {blocks.map((block: any, index) => (
                   <BlockComponent
-                    key={block.id}
-                    block={block}
-                    index={index}
-                    onUpdate={(updates: Partial<Block>) => handleUpdateBlock(block.id, updates)} // Added : Partial<Block>
-                    onDelete={() => handleDeleteBlock(block.id)}
-                    onKeyDown={(e: React.KeyboardEvent) => handleKeyDown(e, block.id)}           // Added : React.KeyboardEvent
-                    onDragStart={() => handleDragStart(block.id)}
-                    onDragOver={(e: React.DragEvent) => handleDragOver(e, block.id)}             // Added : React.DragEvent
-                  />
+  key={block.id}
+  block={block}
+  index={index}
+  onUpdate={(updates) => handleUpdateBlock(block.id, updates)}
+  onDelete={() => handleDeleteBlock(block.id)}
+  // Update this line to pass 'content' through
+  onKeyDown={(e, content) => handleKeyDown(e, block.id, content)} 
+  onDragStart={() => handleDragStart(block.id)}
+  onDragOver={(e) => handleDragOver(e, block.id)}
+/>
                 ))}
               </div>
 
@@ -282,4 +293,4 @@ return (
       </main>
     </div>
   )
-}
+  }
