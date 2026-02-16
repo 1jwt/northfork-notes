@@ -1,36 +1,46 @@
 "use client"
 
-import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/nextjs'
+import { SignInButton, UserButton } from '@clerk/nextjs'
 import { useUser } from '@clerk/nextjs'
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Plus, FileText, Trash2, Search, Menu, X } from "lucide-react"
+import { Plus, FileText, Trash2, Search, Menu, X, Loader2 } from "lucide-react"
 import { useNotes, useBlocks } from "@/lib/useNotes"
-
-// This is the only import you need for the blocks
-import { BlockComponent, type Block } from "@/components/block-component"
-
-
-// Define the Block interface so this file knows what a "Block" is
-
+import { BlockComponent } from "@/components/block-component"
+import { Toaster, toast } from "sonner"
+import type { Block } from "@/lib/types"
 
 export default function NotesApp() {
   const { user, isLoaded } = useUser()
-  const { pages, loading: pagesLoading, createPage, updatePage, deletePage } = useNotes()
+  const { pages, loading: pagesLoading, error: pagesError, createPage, updatePage, deletePage } = useNotes()
   const [currentPageId, setCurrentPageId] = useState<string | null>(null)
-  const { blocks, loading: blocksLoading, createBlock, updateBlock, deleteBlock } = useBlocks(currentPageId)
+  const { blocks, loading: blocksLoading, error: blocksError, createBlock, updateBlock, deleteBlock, reorderBlocks } = useBlocks(currentPageId)
   const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null)
+  const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [pageTitle, setPageTitle] = useState("")
+
+  // Show error toasts when errors occur
+  useEffect(() => {
+    if (pagesError) {
+      toast.error(pagesError)
+    }
+  }, [pagesError])
+
+  useEffect(() => {
+    if (blocksError) {
+      toast.error(blocksError)
+    }
+  }, [blocksError])
 
   // Set first page as current when pages load
   useEffect(() => {
     if (pages.length > 0 && !currentPageId) {
       setCurrentPageId(pages[0].id)
     }
-  }, [pages])
+  }, [pages, currentPageId])
 
   // Update page title when current page changes
   useEffect(() => {
@@ -40,23 +50,30 @@ export default function NotesApp() {
     }
   }, [currentPageId, pages])
 
-  const updatePageTitle = async (title: string) => {
+  // Filter pages based on search query
+  const filteredPages = pages.filter((page) =>
+    page.title.toLowerCase().includes(searchQuery.toLowerCase())
+  )
+
+  // --- HANDLERS ---
+
+  const updatePageTitle = useCallback(async (title: string) => {
     if (!currentPageId) return
     setPageTitle(title)
     await updatePage(currentPageId, { title: title || "Untitled" })
-  }
+  }, [currentPageId, updatePage])
 
-  const handleCreatePage = async () => {
-        
+  const handleCreatePage = useCallback(async () => {
     const newPage = await createPage()
     if (newPage) {
       setCurrentPageId(newPage.id)
+      toast.success("Page created")
     }
-  }
+  }, [createPage])
 
-  const handleDeletePage = async (pageId: string) => {
+  const handleDeletePage = useCallback(async (pageId: string) => {
     if (!confirm("Delete this page?")) return
-    
+
     // Find what page to switch to BEFORE deleting
     const remainingPages = pages.filter((p) => p.id !== pageId)
     const nextVisiblePage = remainingPages[0]?.id || null
@@ -66,12 +83,13 @@ export default function NotesApp() {
     if (currentPageId === pageId) {
       setCurrentPageId(nextVisiblePage)
     }
-  }
+    toast.success("Page deleted")
+  }, [pages, currentPageId, deletePage])
 
-  const addBlock = async (afterId?: string, type: Block["type"] = "paragraph") => {
+  const addBlock = useCallback(async (afterId?: string, type: Block["type"] = "paragraph") => {
     if (!currentPageId) return
 
-    const position = afterId 
+    const position = afterId
       ? (blocks.find(b => b.id === afterId)?.position || 0) + 1
       : blocks.length
 
@@ -83,111 +101,137 @@ export default function NotesApp() {
       position
     }
 
-    // We no longer need document.querySelector here. 
-    // The BlockComponent handles focus internally now.
     await createBlock(newBlock)
-  }
+  }, [currentPageId, blocks, createBlock])
 
-  const handleUpdateBlock = async (id: string, updates: Partial<Block>) => {
-    await updateBlock(id, updates)
-  }
+  const handleBlockKeyDown = useCallback((blockId: string) => {
+    return (e: React.KeyboardEvent<HTMLTextAreaElement>, currentContent: string) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault()
+        addBlock(blockId, "paragraph")
+      }
 
-  const handleDeleteBlock = async (id: string) => {
-    if (blocks.length === 1) {
-      await updateBlock(id, { content: "", type: "paragraph" })
-    } else {
-      await deleteBlock(id)
+      if (e.key === "Backspace" && currentContent === "") {
+        e.preventDefault()
+        const blockIndex = blocks.findIndex(b => b.id === blockId)
+        if (blockIndex > 0) {
+          deleteBlock(blockId)
+          // Focus previous block
+          setTimeout(() => {
+            const prevBlock = blocks[blockIndex - 1]
+            if (prevBlock) {
+              const prevElement = document.querySelector(`[data-block-id="${prevBlock.id}"] textarea`) as HTMLTextAreaElement
+              prevElement?.focus()
+            }
+          }, 50)
+        }
+      }
     }
-  }
+  }, [blocks, addBlock, deleteBlock])
 
-  const handleKeyDown = async (e: React.KeyboardEvent, blockId: string, currentContent: string) => {
-  const block = blocks.find((b) => b.id === blockId)
-  if (!block) return
+  // --- DRAG AND DROP HANDLERS ---
 
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault()
-    
-    // We add "as Block['type']" at the end of this line
-    const newType = (["bullet", "numbered", "todo"].includes(block.type) 
-      ? block.type 
-      : "paragraph") as Block["type"]
-
-    await addBlock(blockId, newType)
-  } 
-  else if (e.key === "Backspace") {
-    const target = e.target as HTMLTextAreaElement;
-    
-    if (currentContent === "" && target.selectionStart === 0) {
-      e.preventDefault();
-      await handleDeleteBlock(blockId);
-    }
-  }
-}
-
-  const handleDragStart = (blockId: string) => {
+  const handleDragStart = useCallback((blockId: string) => {
     setDraggedBlockId(blockId)
-  }
+  }, [])
 
-  const handleDragOver = async (e: React.DragEvent, targetBlockId: string) => {
-    e.preventDefault()
-    if (!draggedBlockId || draggedBlockId === targetBlockId) return
+  const handleDragOver = useCallback((targetBlockId: string) => {
+    return (e: React.DragEvent) => {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      
+      if (draggedBlockId && draggedBlockId !== targetBlockId) {
+        setDragOverBlockId(targetBlockId)
+      }
+    }
+  }, [draggedBlockId])
 
-    const draggedIndex = blocks.findIndex((b) => b.id === draggedBlockId)
-    const targetIndex = blocks.findIndex((b) => b.id === targetBlockId)
+  const handleDragLeave = useCallback(() => {
+    setDragOverBlockId(null)
+  }, [])
 
-    const draggedBlock = blocks[draggedIndex]
-    const targetBlock = blocks[targetIndex]
+  const handleDrop = useCallback((targetBlockId: string) => {
+    return (e: React.DragEvent) => {
+      e.preventDefault()
+      
+      if (!draggedBlockId || draggedBlockId === targetBlockId) {
+        setDraggedBlockId(null)
+        setDragOverBlockId(null)
+        return
+      }
 
-    await updateBlock(draggedBlock.id, { position: targetBlock.position })
-    await updateBlock(targetBlock.id, { position: draggedBlock.position })
-  }
+      const draggedIndex = blocks.findIndex(b => b.id === draggedBlockId)
+      const targetIndex = blocks.findIndex(b => b.id === targetBlockId)
 
-  const filteredPages = pages.filter((page) => page.title.toLowerCase().includes(searchQuery.toLowerCase()))
+      if (draggedIndex === -1 || targetIndex === -1) {
+        setDraggedBlockId(null)
+        setDragOverBlockId(null)
+        return
+      }
 
-  // --- DIAGNOSTIC LOADING ---
+      // Create new array with reordered blocks
+      const newBlocks = [...blocks]
+      const [draggedBlock] = newBlocks.splice(draggedIndex, 1)
+      newBlocks.splice(targetIndex, 0, draggedBlock)
+
+      // Update positions
+      reorderBlocks(newBlocks.map((block, index) => ({
+        id: block.id,
+        position: index
+      })))
+
+      setDraggedBlockId(null)
+      setDragOverBlockId(null)
+    }
+  }, [draggedBlockId, blocks, reorderBlocks])
+
+  const handleDragEnd = useCallback(() => {
+    setDraggedBlockId(null)
+    setDragOverBlockId(null)
+  }, [])
+
+  // --- LOADING STATES ---
+
+  // 1. Waiting for Clerk to load
   if (!isLoaded) {
     return (
-      <div className="flex items-center justify-center h-screen">
-        <p className="text-xl font-bold text-blue-500 animate-pulse">
-          1. Waiting for Clerk (Authentication)...
-        </p>
+      <div className="flex items-center justify-center h-screen bg-background">
+        <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
       </div>
     )
   }
 
-  // If Clerk is loaded but there is NO user, show the Sign In page.
-if (!user) {
-  return (
-    <div className="flex flex-col items-center justify-center h-screen bg-background text-center p-4">
-      <h2 className="text-3xl font-bold mb-4">Northfork Notes</h2>
-      <p className="text-muted-foreground mb-6 text-lg">Sign in to access your private notes.</p>
-      <SignInButton mode="modal">
-        <Button size="lg" className="px-8 py-6 text-lg">Sign In to Get Started</Button>
-      </SignInButton>
-    </div>
-  )
-}
-
-// 3. If we HAVE a user, now check if Supabase is still fetching the notes
-if (pagesLoading) {
-  return (
-    <div className="flex items-center justify-center h-screen">
-      <div className="text-center">
-        <p className="text-xl font-bold text-green-500 animate-pulse">
-          2. Clerk is Ready! Waiting for Supabase (Data)...
-        </p>
-        <p className="text-sm text-muted-foreground mt-2">
-          Check your Supabase RLS and Table names.
-        </p>
+  // 2. Not logged in - show sign in
+  if (!user) {
+    return (
+      <div className="flex flex-col items-center justify-center h-screen bg-background text-center p-4">
+        <Toaster position="top-right" richColors />
+        <h2 className="text-3xl font-bold mb-4">Northfork Notes</h2>
+        <p className="text-muted-foreground mb-6 text-lg">Sign in to access your private notes.</p>
+        <SignInButton mode="modal">
+          <Button size="lg" className="px-8 py-6 text-lg">Sign In to Get Started</Button>
+        </SignInButton>
       </div>
-    </div>
-  )
-}
+    )
+  }
 
-// 4. Finally, show the app if we are logged in and data is loaded
-return (
-  <div className="flex h-screen bg-background">
-    {/* ... rest of your Sidebar and Editor code ... */}
+  // 3. Loading pages from Supabase
+  if (pagesLoading) {
+    return (
+      <div className="flex items-center justify-center h-screen bg-background">
+        <Toaster position="top-right" richColors />
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
+          <p className="text-muted-foreground">Loading your notes...</p>
+        </div>
+      </div>
+    )
+  }
+
+  // 4. Main app
+  return (
+    <div className="flex h-screen bg-background" onDragEnd={handleDragEnd}>
+      <Toaster position="top-right" richColors />
 
       {/* Sidebar */}
       <aside className={`${sidebarOpen ? "w-64" : "w-0"} border-r border-border bg-sidebar transition-all duration-200 flex flex-col overflow-hidden`}>
@@ -220,77 +264,135 @@ return (
             {filteredPages.map((page) => (
               <div
                 key={page.id}
-                className={`group flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer ${currentPageId === page.id ? "bg-accent" : "hover:bg-accent/50"}`}
+                className={`group flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer ${
+                  currentPageId === page.id ? "bg-accent" : "hover:bg-accent/50"
+                }`}
                 onClick={() => setCurrentPageId(page.id)}
               >
-                <FileText className="w-4 h-4 flex-shrink-0 text-muted-foreground" />
+                <span className="text-sm">{page.icon}</span>
                 <span className="flex-1 truncate text-sm">{page.title}</span>
                 <Button
                   variant="ghost"
                   size="icon"
                   className="w-6 h-6 opacity-0 group-hover:opacity-100"
-                  onClick={(e) => { e.stopPropagation(); handleDeletePage(page.id); }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleDeletePage(page.id)
+                  }}
                 >
                   <Trash2 className="w-3 h-3" />
                 </Button>
               </div>
             ))}
           </div>
+
+          {filteredPages.length === 0 && searchQuery && (
+            <p className="text-sm text-muted-foreground text-center py-4">No pages found</p>
+          )}
+
+          {pages.length === 0 && !searchQuery && (
+            <p className="text-sm text-muted-foreground text-center py-4">
+              No pages yet. Create one to get started!
+            </p>
+          )}
+        </div>
+
+        {/* User button at bottom of sidebar */}
+        <div className="p-3 border-t border-border">
+          <UserButton afterSignOutUrl="/" />
         </div>
       </aside>
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col overflow-hidden">
-        <div className="h-14 border-b border-border flex items-center px-4 gap-2">
-          {!sidebarOpen && (
-            <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(true)}>
-              <Menu className="w-4 h-4" />
-            </Button>
-          )}
-          {currentPageId && <span className="text-sm text-muted-foreground">{pageTitle}</span>}
-        </div>
-
-        <div className="flex-1 overflow-y-auto">
-          {!currentPageId ? (
-            <div className="flex flex-col items-center justify-center h-full">
-              <FileText className="w-12 h-12 mb-4 text-muted-foreground" />
-              <Button onClick={handleCreatePage}><Plus className="w-4 h-4 mr-2" />New Page</Button>
-            </div>
-          ) : blocksLoading ? (
-            <div className="flex items-center justify-center h-full">Loading blocks...</div>
-          ) : (
-            <div className="max-w-3xl mx-auto px-8 py-16">
-              <Input
-                value={pageTitle}
-                onChange={(e) => updatePageTitle(e.target.value)}
-                placeholder="Untitled"
-                className="text-4xl font-bold border-none p-0 mb-8 focus-visible:ring-0 bg-transparent h-auto"
-              />
-
-              <div className="space-y-1">
-                {blocks.map((block: any, index) => (
-                  <BlockComponent
-  key={block.id}
-  block={block}
-  index={index}
-  onUpdate={(updates) => handleUpdateBlock(block.id, updates)}
-  onDelete={() => handleDeleteBlock(block.id)}
-  // Update this line to pass 'content' through
-  onKeyDown={(e, content) => handleKeyDown(e, block.id, content)} 
-  onDragStart={() => handleDragStart(block.id)}
-  onDragOver={(e) => handleDragOver(e, block.id)}
-/>
-                ))}
-              </div>
-
-              <Button variant="ghost" onClick={() => addBlock()} className="mt-4 text-muted-foreground">
-                <Plus className="w-4 h-4 mr-2" />
-                Add a block
+        {/* Header */}
+        <header className="h-14 border-b border-border flex items-center justify-between px-4">
+          <div className="flex items-center gap-2">
+            {!sidebarOpen && (
+              <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(true)}>
+                <Menu className="w-4 h-4" />
               </Button>
+            )}
+            {currentPageId && (
+              <input
+                type="text"
+                value={pageTitle}
+                onChange={(e) => setPageTitle(e.target.value)}
+                onBlur={(e) => updatePageTitle(e.target.value)}
+                className="text-lg font-semibold bg-transparent border-none outline-none"
+                placeholder="Untitled"
+              />
+            )}
+          </div>
+        </header>
+
+        {/* Editor */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {currentPageId ? (
+            <div className="max-w-3xl mx-auto">
+              {blocksLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <>
+                  {blocks.length === 0 ? (
+                    <div className="text-center py-12">
+                      <p className="text-muted-foreground mb-4">This page is empty</p>
+                      <Button onClick={() => addBlock()} variant="outline">
+                        <Plus className="w-4 h-4 mr-2" />
+                        Add a block
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {blocks.map((block, index) => (
+                        <div
+                          key={block.id}
+                          className={`${dragOverBlockId === block.id ? 'border-t-2 border-primary' : ''} ${draggedBlockId === block.id ? 'opacity-50' : ''}`}
+                          onDragOver={handleDragOver(block.id)}
+                          onDragLeave={handleDragLeave}
+                          onDrop={handleDrop(block.id)}
+                        >
+                          <BlockComponent
+                            block={block}
+                            index={index}
+                            onUpdate={(updates) => updateBlock(block.id, updates)}
+                            onDelete={() => deleteBlock(block.id)}
+                            onKeyDown={handleBlockKeyDown(block.id)}
+                            onDragStart={() => handleDragStart(block.id)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Add block button at bottom */}
+                  {blocks.length > 0 && (
+                    <div className="mt-4 opacity-0 hover:opacity-100 transition-opacity">
+                      <Button
+                        onClick={() => addBlock()}
+                        variant="ghost"
+                        className="text-muted-foreground"
+                      >
+                        <Plus className="w-4 h-4 mr-2" />
+                        Add a block
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center justify-center h-full">
+              <div className="text-center">
+                <FileText className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+                <p className="text-muted-foreground">Select a page or create a new one</p>
+              </div>
             </div>
           )}
         </div>
       </main>
     </div>
   )
-  }
+}
