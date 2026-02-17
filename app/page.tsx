@@ -19,8 +19,32 @@ export default function NotesApp() {
   const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null)
   const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(false) // Start closed on mobile
   const [pageTitle, setPageTitle] = useState("")
+  const [isMobile, setIsMobile] = useState(false)
+
+  // Detect mobile screen size
+  useEffect(() => {
+    const checkMobile = () => {
+      setIsMobile(window.innerWidth < 768)
+      // Auto-open sidebar on desktop, keep closed on mobile
+      if (window.innerWidth >= 768) {
+        setSidebarOpen(true)
+      }
+    }
+    
+    checkMobile()
+    window.addEventListener('resize', checkMobile)
+    return () => window.removeEventListener('resize', checkMobile)
+  }, [])
+
+  // Close sidebar when selecting a page on mobile
+  const handlePageSelect = useCallback((pageId: string) => {
+    setCurrentPageId(pageId)
+    if (isMobile) {
+      setSidebarOpen(false)
+    }
+  }, [isMobile])
 
   // Show error toasts when errors occur
   useEffect(() => {
@@ -67,9 +91,12 @@ export default function NotesApp() {
     const newPage = await createPage()
     if (newPage) {
       setCurrentPageId(newPage.id)
+      if (isMobile) {
+        setSidebarOpen(false)
+      }
       toast.success("Page created")
     }
-  }, [createPage])
+  }, [createPage, isMobile])
 
   const handleDeletePage = useCallback(async (pageId: string) => {
     if (!confirm("Delete this page?")) return
@@ -230,57 +257,80 @@ export default function NotesApp() {
 
   // 4. Main app
   return (
-    <div className="flex h-screen bg-background" onDragEnd={handleDragEnd}>
+    <div className="flex h-screen bg-background overflow-hidden" onDragEnd={handleDragEnd}>
       <Toaster position="top-right" richColors />
 
+      {/* Mobile backdrop */}
+      {isMobile && sidebarOpen && (
+        <div 
+          className="fixed inset-0 bg-black/50 z-40 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
-      <aside className={`${sidebarOpen ? "w-64" : "w-0"} border-r border-border bg-sidebar transition-all duration-200 flex flex-col overflow-hidden`}>
-        <div className="p-4 border-b border-border flex items-center justify-between">
+      <aside 
+        className={`
+          ${isMobile ? 'fixed inset-y-0 left-0 z-50' : 'relative'}
+          ${sidebarOpen ? 'w-72 md:w-64' : 'w-0'}
+          border-r border-border bg-sidebar transition-all duration-200 flex flex-col overflow-hidden
+        `}
+      >
+        <div className="p-4 border-b border-border flex items-center justify-between min-h-[57px]">
           <h1 className="text-lg font-semibold">Notes</h1>
-          <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} className="lg:hidden">
-            <X className="w-4 h-4" />
+          <Button 
+            variant="ghost" 
+            size="icon" 
+            onClick={() => setSidebarOpen(false)}
+            className="h-10 w-10"
+          >
+            <X className="w-5 h-5" />
           </Button>
         </div>
 
         <div className="p-3 border-b border-border">
           <div className="relative">
-            <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input
               placeholder="Search pages..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 h-9"
+              className="pl-9 h-11 text-base"
             />
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2">
-          <Button onClick={handleCreatePage} className="w-full justify-start mb-2 h-9" variant="ghost">
-            <Plus className="w-4 h-4 mr-2" />
+          <Button 
+            onClick={handleCreatePage} 
+            className="w-full justify-start mb-2 h-11 text-base" 
+            variant="ghost"
+          >
+            <Plus className="w-5 h-5 mr-2" />
             New Page
           </Button>
 
-          <div className="space-y-0.5">
+          <div className="space-y-1">
             {filteredPages.map((page) => (
               <div
                 key={page.id}
-                className={`group flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer ${
-                  currentPageId === page.id ? "bg-accent" : "hover:bg-accent/50"
+                className={`group flex items-center gap-2 px-3 py-3 rounded-md cursor-pointer ${
+                  currentPageId === page.id ? "bg-accent" : "hover:bg-accent/50 active:bg-accent/70"
                 }`}
-                onClick={() => setCurrentPageId(page.id)}
+                onClick={() => handlePageSelect(page.id)}
               >
-                <span className="text-sm">{page.icon}</span>
-                <span className="flex-1 truncate text-sm">{page.title}</span>
+                <span className="text-base">{page.icon}</span>
+                <span className="flex-1 truncate text-base">{page.title}</span>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="w-6 h-6 opacity-0 group-hover:opacity-100"
+                  className="w-9 h-9 opacity-0 group-hover:opacity-100 md:w-7 md:h-7"
                   onClick={(e) => {
                     e.stopPropagation()
                     handleDeletePage(page.id)
                   }}
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <Trash2 className="w-4 h-4" />
                 </Button>
               </div>
             ))}
@@ -304,22 +354,25 @@ export default function NotesApp() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <main className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Header */}
-        <header className="h-14 border-b border-border flex items-center justify-between px-4">
-          <div className="flex items-center gap-2">
-            {!sidebarOpen && (
-              <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(true)}>
-                <Menu className="w-4 h-4" />
-              </Button>
-            )}
+        <header className="h-14 min-h-[57px] border-b border-border flex items-center justify-between px-3 md:px-4 gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Button 
+              variant="ghost" 
+              size="icon" 
+              onClick={() => setSidebarOpen(true)}
+              className={`h-10 w-10 flex-shrink-0 ${sidebarOpen && !isMobile ? 'md:hidden' : ''}`}
+            >
+              <Menu className="w-5 h-5" />
+            </Button>
             {currentPageId && (
               <input
                 type="text"
                 value={pageTitle}
                 onChange={(e) => setPageTitle(e.target.value)}
                 onBlur={(e) => updatePageTitle(e.target.value)}
-                className="text-lg font-semibold bg-transparent border-none outline-none"
+                className="text-lg font-semibold bg-transparent border-none outline-none min-w-0 flex-1 truncate"
                 placeholder="Untitled"
               />
             )}
@@ -327,7 +380,7 @@ export default function NotesApp() {
         </header>
 
         {/* Editor */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-4 md:p-6">
           {currentPageId ? (
             <div className="max-w-3xl mx-auto">
               {blocksLoading ? (
@@ -339,7 +392,7 @@ export default function NotesApp() {
                   {blocks.length === 0 ? (
                     <div className="text-center py-12">
                       <p className="text-muted-foreground mb-4">This page is empty</p>
-                      <Button onClick={() => addBlock()} variant="outline">
+                      <Button onClick={() => addBlock()} variant="outline" className="h-11 px-6">
                         <Plus className="w-4 h-4 mr-2" />
                         Add a block
                       </Button>
@@ -369,11 +422,11 @@ export default function NotesApp() {
 
                   {/* Add block button at bottom */}
                   {blocks.length > 0 && (
-                    <div className="mt-4 opacity-0 hover:opacity-100 transition-opacity">
+                    <div className="mt-4 py-2">
                       <Button
                         onClick={() => addBlock()}
                         variant="ghost"
-                        className="text-muted-foreground"
+                        className="text-muted-foreground h-11"
                       >
                         <Plus className="w-4 h-4 mr-2" />
                         Add a block
@@ -385,7 +438,7 @@ export default function NotesApp() {
             </div>
           ) : (
             <div className="flex items-center justify-center h-full">
-              <div className="text-center">
+              <div className="text-center p-4">
                 <FileText className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
                 <p className="text-muted-foreground">Select a page or create a new one</p>
               </div>
