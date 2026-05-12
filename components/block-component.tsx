@@ -12,6 +12,7 @@ import {
   Code,
   Table,
   Trash2,
+  Layers,
 } from "lucide-react"
 import {
   DropdownMenu,
@@ -136,7 +137,7 @@ export function BlockComponent({
       onDragStart={onDragStart}
     >
       {/* Controls */}
-      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity pt-1.5">
+      <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity pt-1.5">
         <button className="w-6 h-6 flex items-center justify-center text-muted-foreground cursor-grab active:cursor-grabbing">
           <GripVertical className="w-4 h-4" />
         </button>
@@ -175,6 +176,10 @@ export function BlockComponent({
             <DropdownMenuItem onClick={() => handleTypeChange("table")}>
               <Table className="w-4 h-4 mr-2" />
               Table
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => handleTypeChange("section")}>
+              <Layers className="w-4 h-4 mr-2" />
+              Section
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -225,6 +230,8 @@ export function BlockComponent({
 
         {block.type === "paragraph" && renderTextarea("Type something...", "p-1")}
 
+        {block.type === "section" && renderTextarea("Section name...", "text-base font-semibold p-1")}
+
         {block.type === "table" && (
           <TableBlock
             tableData={block.tableData || [["", ""], ["", ""]]}
@@ -236,7 +243,7 @@ export function BlockComponent({
       {/* Delete Button */}
       <button
         onClick={onDelete}
-        className="w-6 h-6 flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-destructive rounded opacity-0 group-hover:opacity-100 transition-opacity mt-1.5"
+        className="w-6 h-6 flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-destructive rounded opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity mt-1.5"
       >
         <Trash2 className="w-4 h-4" />
       </button>

@@ -13,9 +13,10 @@ export interface Page {
 export interface Block {
   id: string
   page_id: string
-  type: "paragraph" | "heading" | "todo" | "bullet" | "numbered" | "code" | "table"
+  type: "paragraph" | "heading" | "todo" | "bullet" | "numbered" | "code" | "table" | "section"
   content: string
   checked?: boolean
   tableData?: string[][]
   position: number
+  section_id?: string | null
 }

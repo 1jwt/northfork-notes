@@ -2,7 +2,7 @@
 
 import { SignInButton, UserButton } from '@clerk/nextjs'
 import { useUser } from '@clerk/nextjs'
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Plus, FileText, Trash2, Search, Menu, X, Loader2 } from "lucide-react"
@@ -16,12 +16,32 @@ export default function NotesApp() {
   const { pages, loading: pagesLoading, error: pagesError, createPage, updatePage, deletePage } = useNotes()
   const [currentPageId, setCurrentPageId] = useState<string | null>(null)
   const { blocks, loading: blocksLoading, error: blocksError, createBlock, updateBlock, deleteBlock, reorderBlocks } = useBlocks(currentPageId)
-  const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null)
-  const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null)
+  const [draggedTopId, setDraggedTopId] = useState<string | null>(null)
+  const [dragOverTopId, setDragOverTopId] = useState<string | null>(null)
+  const [draggedChildId, setDraggedChildId] = useState<string | null>(null)
+  const [dragOverChildId, setDragOverChildId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [sidebarOpen, setSidebarOpen] = useState(false) // Start closed on mobile
   const [pageTitle, setPageTitle] = useState("")
   const [isMobile, setIsMobile] = useState(false)
+
+  // Top-level blocks (not inside a section), sorted by position
+  const topLevelBlocks = useMemo(
+    () => blocks.filter(b => !b.section_id).sort((a, b) => a.position - b.position),
+    [blocks]
+  )
+
+  // Children grouped by their section's block id, sorted by position
+  const blocksBySection = useMemo(() => {
+    const map = new Map<string, Block[]>()
+    blocks.filter(b => !!b.section_id).forEach(b => {
+      const arr = map.get(b.section_id!) ?? []
+      arr.push(b)
+      map.set(b.section_id!, arr)
+    })
+    map.forEach((arr, key) => map.set(key, [...arr].sort((a, b) => a.position - b.position)))
+    return map
+  }, [blocks])
 
   // Detect mobile screen size
   useEffect(() => {
@@ -113,44 +133,79 @@ export default function NotesApp() {
     toast.success("Page deleted")
   }, [pages, currentPageId, deletePage])
 
-  const addBlock = useCallback(async (afterId?: string, type: Block["type"] = "paragraph") => {
+  const addBlock = useCallback(async (
+    afterId?: string,
+    type: Block["type"] = "paragraph",
+    sectionId?: string | null
+  ) => {
     if (!currentPageId) return
 
-    const position = afterId
-      ? (blocks.find(b => b.id === afterId)?.position || 0) + 1
-      : blocks.length
+    let position: number
+    if (sectionId) {
+      const siblings = blocks
+        .filter(b => b.section_id === sectionId)
+        .sort((a, b) => a.position - b.position)
+      const after = afterId ? siblings.find(b => b.id === afterId) : null
+      position = after ? after.position + 1 : siblings.length
+    } else {
+      const topLevel = blocks.filter(b => !b.section_id).sort((a, b) => a.position - b.position)
+      const after = afterId ? topLevel.find(b => b.id === afterId) : null
+      position = after ? after.position + 1 : topLevel.length
+    }
 
-    const newBlock = {
+    await createBlock({
       page_id: currentPageId,
       type,
       content: "",
       checked: false,
-      position
-    }
-
-    await createBlock(newBlock)
+      position,
+      section_id: sectionId ?? null,
+    })
   }, [currentPageId, blocks, createBlock])
 
   const handleBlockKeyDown = useCallback((blockId: string) => {
     return (e: React.KeyboardEvent<HTMLTextAreaElement>, currentContent: string) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault()
-        addBlock(blockId, "paragraph")
+        const currentBlock = blocks.find(b => b.id === blockId)
+        if (currentBlock?.type === "section") {
+          // Enter on section header → add first child inside the section
+          addBlock(undefined, "paragraph", blockId)
+        } else {
+          const continueType = (currentBlock?.type === "heading" || currentBlock?.type === "code")
+            ? "paragraph"
+            : currentBlock?.type ?? "paragraph"
+          addBlock(blockId, continueType, currentBlock?.section_id ?? null)
+        }
       }
 
       if (e.key === "Backspace" && currentContent === "") {
         e.preventDefault()
-        const blockIndex = blocks.findIndex(b => b.id === blockId)
-        if (blockIndex > 0) {
+        const currentBlock = blocks.find(b => b.id === blockId)
+
+        if (currentBlock?.section_id) {
+          // Child block: focus prev sibling or section header
+          const siblings = blocks
+            .filter(b => b.section_id === currentBlock.section_id)
+            .sort((a, b) => a.position - b.position)
+          const sibIdx = siblings.findIndex(b => b.id === blockId)
           deleteBlock(blockId)
-          // Focus previous block
           setTimeout(() => {
-            const prevBlock = blocks[blockIndex - 1]
-            if (prevBlock) {
-              const prevElement = document.querySelector(`[data-block-id="${prevBlock.id}"] textarea`) as HTMLTextAreaElement
-              prevElement?.focus()
-            }
+            const focusId = sibIdx > 0 ? siblings[sibIdx - 1].id : currentBlock.section_id!
+            const el = document.querySelector(`[data-block-id="${focusId}"] textarea`) as HTMLTextAreaElement
+            el?.focus()
           }, 50)
+        } else {
+          // Top-level block
+          const topLevel = blocks.filter(b => !b.section_id).sort((a, b) => a.position - b.position)
+          const idx = topLevel.findIndex(b => b.id === blockId)
+          if (idx > 0) {
+            deleteBlock(blockId)
+            setTimeout(() => {
+              const prevEl = document.querySelector(`[data-block-id="${topLevel[idx - 1].id}"] textarea`) as HTMLTextAreaElement
+              prevEl?.focus()
+            }, 50)
+          }
         }
       }
     }
@@ -158,63 +213,11 @@ export default function NotesApp() {
 
   // --- DRAG AND DROP HANDLERS ---
 
-  const handleDragStart = useCallback((blockId: string) => {
-    setDraggedBlockId(blockId)
-  }, [])
-
-  const handleDragOver = useCallback((targetBlockId: string) => {
-    return (e: React.DragEvent) => {
-      e.preventDefault()
-      e.dataTransfer.dropEffect = 'move'
-      
-      if (draggedBlockId && draggedBlockId !== targetBlockId) {
-        setDragOverBlockId(targetBlockId)
-      }
-    }
-  }, [draggedBlockId])
-
-  const handleDragLeave = useCallback(() => {
-    setDragOverBlockId(null)
-  }, [])
-
-  const handleDrop = useCallback((targetBlockId: string) => {
-    return (e: React.DragEvent) => {
-      e.preventDefault()
-      
-      if (!draggedBlockId || draggedBlockId === targetBlockId) {
-        setDraggedBlockId(null)
-        setDragOverBlockId(null)
-        return
-      }
-
-      const draggedIndex = blocks.findIndex(b => b.id === draggedBlockId)
-      const targetIndex = blocks.findIndex(b => b.id === targetBlockId)
-
-      if (draggedIndex === -1 || targetIndex === -1) {
-        setDraggedBlockId(null)
-        setDragOverBlockId(null)
-        return
-      }
-
-      // Create new array with reordered blocks
-      const newBlocks = [...blocks]
-      const [draggedBlock] = newBlocks.splice(draggedIndex, 1)
-      newBlocks.splice(targetIndex, 0, draggedBlock)
-
-      // Update positions
-      reorderBlocks(newBlocks.map((block, index) => ({
-        id: block.id,
-        position: index
-      })))
-
-      setDraggedBlockId(null)
-      setDragOverBlockId(null)
-    }
-  }, [draggedBlockId, blocks, reorderBlocks])
-
   const handleDragEnd = useCallback(() => {
-    setDraggedBlockId(null)
-    setDragOverBlockId(null)
+    setDraggedTopId(null)
+    setDragOverTopId(null)
+    setDraggedChildId(null)
+    setDragOverChildId(null)
   }, [])
 
   // --- LOADING STATES ---
@@ -399,24 +402,116 @@ export default function NotesApp() {
                     </div>
                   ) : (
                     <div className="space-y-1">
-                      {blocks.map((block, index) => (
-                        <div
-                          key={block.id}
-                          className={`${dragOverBlockId === block.id ? 'border-t-2 border-primary' : ''} ${draggedBlockId === block.id ? 'opacity-50' : ''}`}
-                          onDragOver={handleDragOver(block.id)}
-                          onDragLeave={handleDragLeave}
-                          onDrop={handleDrop(block.id)}
-                        >
-                          <BlockComponent
-                            block={block}
-                            index={index}
-                            onUpdate={(updates) => updateBlock(block.id, updates)}
-                            onDelete={() => deleteBlock(block.id)}
-                            onKeyDown={handleBlockKeyDown(block.id)}
-                            onDragStart={() => handleDragStart(block.id)}
-                          />
-                        </div>
-                      ))}
+                      {topLevelBlocks.map((block, topIndex) => {
+                        const isSection = block.type === "section"
+                        const sectionChildren = isSection ? (blocksBySection.get(block.id) ?? []) : []
+
+                        return (
+                          <div
+                            key={block.id}
+                            className={`${dragOverTopId === block.id ? 'border-t-2 border-primary' : ''} ${draggedTopId === block.id ? 'opacity-50' : ''}`}
+                            onDragOver={(e) => {
+                              if (!draggedTopId) return
+                              e.preventDefault()
+                              if (draggedTopId !== block.id) setDragOverTopId(block.id)
+                            }}
+                            onDragLeave={() => setDragOverTopId(null)}
+                            onDrop={(e) => {
+                              e.preventDefault()
+                              if (!draggedTopId || draggedTopId === block.id) {
+                                setDraggedTopId(null); setDragOverTopId(null); return
+                              }
+                              const di = topLevelBlocks.findIndex(b => b.id === draggedTopId)
+                              const ti = topLevelBlocks.findIndex(b => b.id === block.id)
+                              if (di !== -1 && ti !== -1) {
+                                const next = [...topLevelBlocks]
+                                const [moved] = next.splice(di, 1)
+                                next.splice(ti, 0, moved)
+                                reorderBlocks(next.map((b, i) => ({ id: b.id, position: i })))
+                              }
+                              setDraggedTopId(null); setDragOverTopId(null)
+                            }}
+                          >
+                            {isSection ? (
+                              <div className="border border-border rounded-lg overflow-hidden mb-1">
+                                {/* Section header */}
+                                <div className="bg-muted/40 border-b border-border">
+                                  <BlockComponent
+                                    block={block}
+                                    index={topIndex}
+                                    onUpdate={(updates) => updateBlock(block.id, updates)}
+                                    onDelete={async () => {
+                                      await Promise.all(sectionChildren.map(c => deleteBlock(c.id)))
+                                      deleteBlock(block.id)
+                                    }}
+                                    onKeyDown={handleBlockKeyDown(block.id)}
+                                    onDragStart={() => setDraggedTopId(block.id)}
+                                  />
+                                </div>
+
+                                {/* Section children */}
+                                <div className="p-2 space-y-1">
+                                  {sectionChildren.map((child, childIndex) => (
+                                    <div
+                                      key={child.id}
+                                      className={`${dragOverChildId === child.id ? 'border-t-2 border-primary' : ''} ${draggedChildId === child.id ? 'opacity-50' : ''}`}
+                                      onDragOver={(e) => {
+                                        if (!draggedChildId) return
+                                        e.preventDefault()
+                                        if (draggedChildId !== child.id) setDragOverChildId(child.id)
+                                      }}
+                                      onDragLeave={() => setDragOverChildId(null)}
+                                      onDrop={(e) => {
+                                        e.preventDefault()
+                                        if (!draggedChildId || draggedChildId === child.id) {
+                                          setDraggedChildId(null); setDragOverChildId(null); return
+                                        }
+                                        const di = sectionChildren.findIndex(b => b.id === draggedChildId)
+                                        const ti = sectionChildren.findIndex(b => b.id === child.id)
+                                        if (di !== -1 && ti !== -1) {
+                                          const next = [...sectionChildren]
+                                          const [moved] = next.splice(di, 1)
+                                          next.splice(ti, 0, moved)
+                                          reorderBlocks(next.map((b, i) => ({ id: b.id, position: i })))
+                                        }
+                                        setDraggedChildId(null); setDragOverChildId(null)
+                                      }}
+                                    >
+                                      <BlockComponent
+                                        block={child}
+                                        index={childIndex}
+                                        onUpdate={(updates) => updateBlock(child.id, updates)}
+                                        onDelete={() => deleteBlock(child.id)}
+                                        onKeyDown={handleBlockKeyDown(child.id)}
+                                        onDragStart={() => setDraggedChildId(child.id)}
+                                      />
+                                    </div>
+                                  ))}
+
+                                  <Button
+                                    onClick={() => addBlock(undefined, "paragraph", block.id)}
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-muted-foreground h-8 text-xs w-full justify-start"
+                                  >
+                                    <Plus className="w-3 h-3 mr-1" />
+                                    Add block
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : (
+                              <BlockComponent
+                                block={block}
+                                index={topIndex}
+                                onUpdate={(updates) => updateBlock(block.id, updates)}
+                                onDelete={() => deleteBlock(block.id)}
+                                onKeyDown={handleBlockKeyDown(block.id)}
+                                onDragStart={() => setDraggedTopId(block.id)}
+                              />
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
                   )}
 
