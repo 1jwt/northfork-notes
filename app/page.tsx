@@ -140,28 +140,33 @@ export default function NotesApp() {
   ) => {
     if (!currentPageId) return
 
-    let position: number
-    if (sectionId) {
-      const siblings = blocks
-        .filter(b => b.section_id === sectionId)
-        .sort((a, b) => a.position - b.position)
-      const after = afterId ? siblings.find(b => b.id === afterId) : null
-      position = after ? after.position + 1 : siblings.length
-    } else {
-      const topLevel = blocks.filter(b => !b.section_id).sort((a, b) => a.position - b.position)
-      const after = afterId ? topLevel.find(b => b.id === afterId) : null
-      position = after ? after.position + 1 : topLevel.length
-    }
+    const peers = (sectionId
+      ? blocks.filter(b => b.section_id === sectionId)
+      : blocks.filter(b => !b.section_id)
+    ).sort((a, b) => a.position - b.position)
+
+    // Index in the sorted peer list where the new block should land
+    const insertIdx = afterId
+      ? peers.findIndex(b => b.id === afterId) + 1
+      : peers.length
+
+    // Shift every peer at or after the insert point up by 1 to make room
+    await Promise.all(
+      peers.map((b, i) => {
+        const newPos = i >= insertIdx ? i + 1 : i
+        return newPos !== b.position ? updateBlock(b.id, { position: newPos }) : Promise.resolve()
+      })
+    )
 
     await createBlock({
       page_id: currentPageId,
       type,
       content: "",
       checked: false,
-      position,
+      position: insertIdx,
       section_id: sectionId ?? null,
     })
-  }, [currentPageId, blocks, createBlock])
+  }, [currentPageId, blocks, updateBlock, createBlock])
 
   const handleBlockKeyDown = useCallback((blockId: string) => {
     return (e: React.KeyboardEvent<HTMLTextAreaElement>, currentContent: string) => {
